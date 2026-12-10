@@ -53,6 +53,18 @@ def _update_state(**kwargs):
         _state.update(kwargs)
 
 
+def _is_streamlit_app_ready(page) -> bool:
+    """Return True if the live Streamlit app container is visible (directly or in a frame)."""
+    for target in [page, *page.frames]:
+        try:
+            app_root = target.locator('[data-testid="stAppViewContainer"], [data-testid="stApp"]')
+            if app_root.count() > 0 and app_root.first.is_visible():
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def _find_and_click_wake_button(page) -> bool:
     """Search top-level page and nested frames for Streamlit's wake-up button."""
     for target in [page, *page.frames]:
@@ -98,18 +110,30 @@ def _wake_target(url: str):
                 )
 
                 page.goto(url, wait_until="domcontentloaded", timeout=45000)
-                time.sleep(8)
 
-                woke = _find_and_click_wake_button(page)
+                # Poll up to 24s: handle delayed sleep wall or quick exit if already live
+                woke = False
+                for _ in range(12):
+                    if _find_and_click_wake_button(page):
+                        woke = True
+                        break
+                    if _is_streamlit_app_ready(page):
+                        time.sleep(2)
+                        break
+                    time.sleep(2)
+
                 if woke:
                     logger.info("Sleep screen detected — clicked wake button; waiting for app boot.")
-                    time.sleep(15)
+                    for _ in range(20):
+                        if _is_streamlit_app_ready(page):
+                            time.sleep(2)
+                            break
+                        time.sleep(2)
                     result = "woke_up"
                     with _state_lock:
                         _state["woken_count"] += 1
                 else:
                     logger.info("App is already active (no wake button shown).")
-                    time.sleep(5)
                     result = "already_awake"
 
                 with _state_lock:
